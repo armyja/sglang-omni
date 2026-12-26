@@ -32,6 +32,7 @@ func (mode overlayMode) String() string {
 // sessionOverlayLocalUI owns widget state that is not part of the session DTO.
 type sessionOverlayLocalUI struct {
 	lines         linesScroll
+	growth        recordingGrowth
 	cardScroll    ui.ScrollState
 	cardScrollKey string
 	// cardThumbKey is the body and text that asked for a frame to place its thumb in.
@@ -67,6 +68,7 @@ type sessionOverlayLayout struct {
 	Exact         bool
 	LiveID        string
 	LiveWidth     int
+	LiveHeight    int
 	StreamHeight  float32
 	// CardScrolls is whether the answer card's body is as high as the
 	// screen's room lets it be: below that the card grows to its text,
@@ -129,7 +131,11 @@ func sessionOverlayView(
 	}
 	look := pillLook{time: layoutState.ShowTime, lines: layoutState.LiveLines, left: layoutState.AlignLeft, font: layoutState.ReadingFont, scroll: &local.Overlay.lines,
 		motion: animation.Motion, phase: animation.Phase, wave: animation.Wave, w: layoutState.Width}
-	ui.Column(context).Fill().Padding(layout.Pad).Children(func() {
+	root := ui.Column(context).Fill().Padding(layout.Pad)
+	if !layoutState.Top && layoutState.LiveLines && (state.Mode == ovRecording || state.Mode == ovWorking) {
+		root.Justify(ui.End)
+	}
+	root.Children(func() {
 		switch state.Mode {
 		case ovAnswer:
 			face := faceStyle(context, ui.Column(context.Key("ov-face")), layoutState.Radius, layoutState.Alpha).Children(func() {
@@ -139,11 +145,45 @@ func sessionOverlayView(
 		case ovNotice:
 			overlayNotice(context, state.Notice, layoutState.Radius, layoutState.Alpha, actions)
 		default:
-			faceStyle(context, ui.Column(context.Key("ov-face")), layoutState.Radius, layoutState.Alpha).DragWindow().Children(func() {
+			face := faceStyle(context, ui.Column(context.Key("ov-face")), layoutState.Radius, layoutState.Alpha).DragWindow()
+			if layoutState.LiveLines {
+				// The native window is already at its final size. Grow the
+				// visible surface inside it, anchored at the configured edge.
+				height := local.Overlay.growth.step(context.Now(), state.SessionID, layoutState.Height, animation.Motion)
+				if height < float32(layoutState.Height) {
+					face.Height(height).Clip()
+					context.After(16 * time.Millisecond)
+				}
+			}
+			face.Children(func() {
 				overlayPill(context, state, look, actions)
 			})
 		}
 	})
+}
+
+// Adapted from upstream sheetFace.step (#6135) for this fixed-width bar.
+type recordingGrowth struct {
+	session              string
+	start                time.Time
+	from, height, target float32
+}
+
+var recordingEase = ui.CubicBezier(0.22, 1, 0.36, 1)
+
+func (g *recordingGrowth) step(now time.Time, session string, height int, motion bool) float32 {
+	const duration = 240 * time.Millisecond
+	target := float32(height)
+	switch {
+	case !motion || g.session != session || g.height == 0 || target <= g.height:
+		*g = recordingGrowth{session: session, height: target, target: target}
+		return target
+	case g.target != target:
+		g.start, g.from, g.target = now, g.height, target
+	}
+	u := min(1, max(0, float32(now.Sub(g.start))/float32(duration)))
+	g.height = g.from + (target-g.from)*recordingEase(u)
+	return g.height
 }
 
 // note (luojiaxuan): overlayTheme is the HUD's theme: the light one in Voxt's blue

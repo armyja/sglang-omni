@@ -105,9 +105,6 @@ func (a *app) hotkeyFired(e proto.HotkeyEventParams) {
 	if e.Front != nil {
 		target = *e.Front
 	}
-	if a.pressDuringSelection(e) { // dictionary_selection.go
-		return
-	}
 	if e.Binding == proto.HotkeyCancel && a.taskInFront() && !a.sess.State.Live() {
 		a.panelFold()
 		return
@@ -246,7 +243,7 @@ func (a *app) hotkeyFired(e proto.HotkeyEventParams) {
 			return
 		}
 		if kind == store.KindTranscribe {
-			a.transcribeOrAddSelection(req) // dictionary_selection.go: a few words selected go to the dictionary
+			a.startSession(req)
 			return
 		}
 		if kind == store.KindRewrite {

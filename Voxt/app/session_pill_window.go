@@ -181,18 +181,20 @@ func (a *app) pillFace(mode overlayMode) (int, int) {
 // the card's bubble previews (they are the overlay window's).
 func (a *app) pillOverlaySize(mode overlayMode) (width, height int, exact bool) {
 	overlay := a.prefs.Overlay
-	if a.measure == nil {
-		a.measure = a.ovText
-	}
 	model := sessionOverlayLayoutFor(&a.pill.projection.view, sessionOverlayLayoutInput{
-		Measure:  a.measure,
+		Measure: func(key ovSized) (ovMeasured, bool) {
+			if measured, ok := a.pill.textW[key]; ok {
+				return measured, true
+			}
+			return a.ovText(key)
+		},
 		WorkArea: a.pill.area,
 		Overlay: sessionOverlayLayoutStyle{
 			Position: overlay.Position, Opacity: overlay.Opacity, Radius: overlay.Radius, Margin: overlay.Margin,
 			ShowTime: overlay.ShowTime, LiveLines: overlay.LiveLines, Dark: overlay.Dark,
 			ReadingFont: settings.ResolveFont(a.prefs.Appearance.Font),
 		},
-		Memory:   sessionOverlayLayoutMemory{LiveID: a.pill.live.id, LiveWidth: a.pill.live.w},
+		Memory:   sessionOverlayLayoutMemory{LiveID: a.pill.live.id, LiveWidth: a.pill.live.w, LiveHeight: a.pill.layout.LiveHeight},
 		Measured: a.pill.textW,
 		Reveal:   a.pill.reveal,
 	})

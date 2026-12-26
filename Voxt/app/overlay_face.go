@@ -271,7 +271,7 @@ func liveLines(c *ui.Context, l *linesScroll, id, text string, preview bool, fon
 		if preview {
 			color = ovText(c).Alpha(ovPreviewA(c))
 		}
-		readingFont(ui.Text(c, text).FontSize(layout.LiveSize).FontWeight(readingWeight(font, layout.LiveWeight)).TextColor(color).Shrink(0), font)
+		readingFont(ui.Text(c, text).FontSize(layout.LiveSize).FixedLineHeight(layout.LineH).FontWeight(readingWeight(font, layout.LiveWeight)).TextColor(color).Shrink(0), font)
 	})
 }
 

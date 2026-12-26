@@ -25,7 +25,7 @@ try {
         $env:CGO_ENABLED = '0'
         $env:GOFLAGS = "$flags -tags=voxt_amd".Trim()
         $config = Get-Content mygo.json -Raw | ConvertFrom-Json
-        $config.version = '2.2.1-beta.20261224.4.amd.3'
+        $config.version = '2.2.1-beta.20261224.4.amd.4'
         $config | ConvertTo-Json -Depth 20 | Set-Content mygo.json -Encoding utf8NoBOM
         go build -trimpath -ldflags='-s -w -H=windowsgui' -o "$res/voxtnew-helper.exe" ./helper-windows
         if ($LASTEXITCODE) { throw 'Helper build failed.' }

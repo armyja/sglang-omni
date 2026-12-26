@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -101,6 +102,7 @@ type sessionOverlayLayoutStyle struct {
 type sessionOverlayLayoutMemory struct {
 	LiveID       string
 	LiveWidth    int
+	LiveHeight   int
 	StreamHeight float32
 }
 
@@ -184,12 +186,23 @@ func sessionOverlayLayoutFor(state *sessionOverlayViewState, input sessionOverla
 		text, hint := pill.LiveText, pill.LiveHint
 		if input.Overlay.LiveLines {
 			model.Width = layout.LinesW
+			model.LiveID, model.LiveWidth = state.SessionID, 0
+			if state.SessionID == input.Memory.LiveID {
+				model.LiveHeight = input.Memory.LiveHeight
+			}
+			model.Height = max(layout.LinesHeight(0), model.LiveHeight)
 			if text == "" || hint {
-				model.Height, model.Exact = layout.LinesHeight(0), true
+				model.Exact = true
 				break
 			}
+			// Keep the last measured height while the view shapes this partial.
+			// A revised ending must not shrink the bar during dictation.
 			textHeight, exact := measureHeight(liveLinesKey(text, input.Overlay.ReadingFont))
-			model.Height, model.Exact = layout.LinesHeight(textHeight), exact
+			model.Exact = exact
+			if exact {
+				model.Height = max(model.Height, layout.LinesHeight(textHeight))
+				model.LiveHeight = model.Height
+			}
 			break
 		}
 		model.Height = layout.PillH
@@ -207,7 +220,7 @@ func sessionOverlayLayoutFor(state *sessionOverlayViewState, input sessionOverla
 	default:
 		model.Width, model.Height = layout.PillW, layout.PillH
 	}
-	if model.Height == layout.LiveH && state.Mode != ovAnswer {
+	if !model.LiveLines && model.Height == layout.LiveH && state.Mode != ovAnswer {
 		if model.LiveID != state.SessionID {
 			model.LiveID, model.LiveWidth = state.SessionID, 0
 		}
@@ -357,6 +370,25 @@ func sessionOverlayTexts(state *sessionOverlayViewState, layoutState sessionOver
 	return texts
 }
 
+// Count visual lines at the same width and fixed line height as liveLines.
+// MyGo's caret indices are UTF-16 offsets, including for supplementary Han.
+func liveLinesHeight(key ovSized) float32 {
+	shaped := ui.ShapeText(key.text, ui.Font{Family: key.font, Size: key.size, Weight: key.weight}, key.wrap)
+	top := func(index int) float32 { return shaped.CaretAt(ui.TextCaretPosition{Index: index}).Y }
+	lines, y, index := 1, top(0), 0
+	for _, r := range key.text {
+		if at := top(index); at > y+key.size/2 {
+			lines++
+			if lines == layout.LinesMax {
+				break
+			}
+			y = at
+		}
+		index += utf16.RuneLen(r)
+	}
+	return float32(lines * layout.LineH)
+}
+
 func sessionOverlayMeasure(context *ui.Context, state *sessionOverlayViewState, layoutState sessionOverlayLayout, onMeasured func([]sessionOverlayMeasurement)) {
 	var measurements []sessionOverlayMeasurement
 	var keys []ovSized
@@ -364,7 +396,12 @@ func sessionOverlayMeasure(context *ui.Context, state *sessionOverlayViewState, 
 		if _, ok := layoutState.Measured[key]; ok || slices.Contains(keys, key) {
 			continue
 		}
-		width, height := context.MeasureText(key.wrap, key.span())
+		var width, height float32
+		if (state.Mode == ovRecording || state.Mode == ovWorking) && layoutState.LiveLines && !state.Pill.LiveHint && key == liveLinesKey(state.Pill.LiveText, layoutState.ReadingFont) {
+			width, height = key.wrap, liveLinesHeight(key)
+		} else {
+			width, height = context.MeasureText(key.wrap, key.span())
+		}
 		keys = append(keys, key)
 		measurements = append(measurements, sessionOverlayMeasurement{Key: key, Width: width, Height: height})
 	}

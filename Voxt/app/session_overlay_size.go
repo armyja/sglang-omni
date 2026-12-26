@@ -34,7 +34,7 @@ func (a *app) sessionOverlaySize(state *sessionOverlayViewState) (width, height 
 			ReadingFont: settings.ResolveFont(a.prefs.Appearance.Font),
 		},
 		Memory: sessionOverlayLayoutMemory{
-			LiveID: a.ov.live.id, LiveWidth: a.ov.live.w, StreamHeight: a.ov.stream.h,
+			LiveID: a.ov.live.id, LiveWidth: a.ov.live.w, LiveHeight: a.ov.layout.LiveHeight, StreamHeight: a.ov.stream.h,
 		},
 		Measured:       a.ov.textW,
 		PreviewHeights: a.sessionOverlayPreviewHeights(state),

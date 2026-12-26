@@ -217,6 +217,10 @@ func pillSessionFor(snapshot session.Snapshot, hideLiveText bool, noteID, noteTe
 	if hideLiveText {
 		snapshot.Partial, snapshot.Draft, snapshot.Selection = "", "", ""
 	}
+	if snapshot.State == session.Recording {
+		// A provisional sentence ending can change with the next word.
+		snapshot.Partial = strings.TrimRight(snapshot.Partial, " \n。．.！!？?，,、；;：:…")
+	}
 	if noteText != "" && noteID == snapshot.ID && snapshot.State == session.Recording {
 		snapshot.Partial = noteText
 	}

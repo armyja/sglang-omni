@@ -4,6 +4,8 @@ This branch starts from the Voxt Windows beta built at `7dd81f3590a0f1a94cf59bed
 
 ## Supported path
 
+The `.amd.4` build backports the dictation shortcut change from [#6038](https://github.com/sgl-project/sglang-omni/pull/6038) and the live recording bar changes from [#6135](https://github.com/sgl-project/sglang-omni/pull/6135). A short selection no longer adds a dictionary entry when dictation starts. Normal insertion still applies to the active selection. The multiline bar waits for measured line breaks, keeps its height when the model revises the last words and respects Reduce Motion. The model and final transcript are unchanged.
+
 - The existing MLX-community Qwen3-ASR 1.7B 8-bit snapshot (a8379a2e2f9e313c9292cdf1af4055ab56d50d55) is expanded once to FP16 on the GPU. The encoder, prefill, KV cache and decoder run on PyTorch HIP. Single-token decoding replays a HIP graph for the first 1152 slots and uses eager HIP for longer sequences. The decoder has a 4096-slot budget. Very large dictionaries are truncated to fit.
 - Audio preprocessing and tokenization run on the CPU. Silero VAD v6 (2ebf4a5e10726a2e78ddd4d70eedfb6f1c33eb06) runs in a separate NumPy FP32 process. Speech inference requires a working HIP runtime. There is no CPU ASR fallback.
 - Voxt uses WebSocket PCM previews, buffered or live results, offline speech detection, streaming VAD and HTTP/SSE finalization. A final can verify an existing guess and receive dictionary hints. Audio is held in memory. The server binds to a dynamic loopback port and rejects browser origins. Only use on a trusted single-user host.
