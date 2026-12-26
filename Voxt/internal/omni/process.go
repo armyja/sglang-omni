@@ -77,14 +77,14 @@ func spawn(cfg Config, spec Spec, dir, draft string, cacheLimit bool) (*process,
 	args = append(args, spec.launchArgs(cacheLimit)...)
 	if draft != "" {
 		args = append(args, "--draft-model-path", shortPath(draft))
-		if spec.Kind == kindQwen3ASR {
+		if spec.Kind == kindQwen3ASR && !isRadeonServer(bin) {
 			// Qwen3-ASR's 8-bit drafts matched bf16 on the eval set (#3874).
 			args = append(args, "--draft-bits", "8")
 		}
 	}
 	cmd := exec.Command(shortPath(bin), args...)
 	if isRadeonServer(bin) {
-		if !Runs(spec.ID) || draft != "" {
+		if !Runs(spec.ID) || (draft != "" && spec.ID != ASRAccurate) {
 			return nil, nil, fmt.Errorf("unsupported Radeon model or draft for %s", spec.ID)
 		}
 		var err error

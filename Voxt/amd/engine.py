@@ -62,9 +62,16 @@ def rotate(x, cos, sin):
     return x * cos + t.cat((-b, a), -1) * sin
 
 
+def pack_decoder(w, layers):
+    for i in range(layers):
+        key = f"model.layers.{i}."
+        w[key + "qkv.weight"] = t.cat([w.pop(key + f"self_attn.{c}_proj.weight") for c in "qkv"])
+        w[key + "gu"] = t.cat([w.pop(key + f"mlp.{c}_proj.weight") for c in ("gate", "up")])
+
+
 class ASR:
     @t.inference_mode()
-    def __init__(self, model):
+    def __init__(self, model, draft=None):
         # ROCm's PyTorch front end uses the cuda device namespace.
         self.device = device = "cuda"
         self.dtype = t.float16
@@ -105,17 +112,13 @@ class ASR:
                     )
                     y[j].copy_(z.flatten(1))
                 w[k] = y
-        for prefix, count in [("model", 28), ("audio_tower", 24)]:
-            for i in range(count):
-                key = f"{prefix}.layers.{i}."
-                for suffix in ["weight"] if prefix == "model" else ["weight", "bias"]:
-                    w[key + "qkv." + suffix] = t.cat(
-                        [w.pop(key + f"self_attn.{c}_proj." + suffix) for c in "qkv"]
-                    )
-                if prefix == "model":
-                    w[key + "gu"] = t.cat(
-                        [w.pop(key + "mlp." + c + "_proj.weight") for c in ("gate", "up")]
-                    )
+        pack_decoder(w, 28)
+        for i in range(24):
+            key = f"audio_tower.layers.{i}."
+            for suffix in ("weight", "bias"):
+                w[key + "qkv." + suffix] = t.cat(
+                    [w.pop(key + f"self_attn.{c}_proj." + suffix) for c in "qkv"]
+                )
         assert {v.device.type for v in w.values()} == {device}
         ang = t.outer(t.arange(4096).float(), 1e6 ** (-t.arange(64) / 64)).repeat(1, 2)[:, None, :]
         self.cs, self.sn = [f(ang).to(device, self.dtype) for f in (t.cos, t.sin)]
@@ -125,6 +128,11 @@ class ASR:
         print("weights", sum(x.numel() for x in w.values()), "elements", file=sys.stderr)
         self.graph = None
         self.capture()
+        self.draft = None
+        if draft:
+            from dflash import DFlash
+
+            self.draft = DFlash(self, draft)
 
     def capture(self):
         self.kv = t.zeros((28, 2, 8, 1152, 128), device=self.device, dtype=self.dtype)
@@ -210,16 +218,18 @@ class ASR:
         )
         return x, tokens
 
-    def step(self, x, cache, offset, rows=1):
+    def step(self, x, cache, offset, rows=1, *, aux=None, draft=None):
         n = len(x)
-        w = self.w
+        w = self.w if draft is None else draft
         static = isinstance(offset, t.Tensor)
         if static:
             cs, sn = self.cs.index_select(0, offset), self.sn.index_select(0, offset)
-            valid = t.arange(cache.size(3), device=x.device) <= offset
+            valid = t.arange(cache.size(3), device=x.device) <= offset[:, None]
         else:
             cs, sn = self.cs[offset : offset + n], self.sn[offset : offset + n]
-        for i in range(28):
+        for i in range(len(cache)):
+            if aux is not None and i in (2, 14, 25):
+                aux.append(x)
             p = f"model.layers.{i}."
             a = p + "self_attn."
             q, k, v = (
@@ -234,10 +244,12 @@ class ASR:
                 kk, vv = cache[i]
                 kk.index_copy_(1, offset, k)
                 vv.index_copy_(1, offset, v)
-                scores = t.bmm(q.reshape(8, 2, 128), kk.transpose(1, 2)) * (128**-0.5)
-                y = t.bmm(scores.masked_fill(~valid, -math.inf).softmax(-1), vv).reshape(16, 1, 128)
+                scores = t.bmm(q.reshape(8, 2 * n, 128), kk.transpose(1, 2)) * (128**-0.5)
+                scores = scores.view(16, n, -1).masked_fill(~valid, -math.inf)
+                y = t.bmm(scores.softmax(-1).view(8, 2 * n, -1), vv).reshape(16, n, 128)
             else:
                 if offset:
+                    assert n == 1  # Multi-row cached verification uses absolute positions above.
                     oldk, oldv = cache[i]
                     k, v = t.cat((oldk, k), 1), t.cat((oldv, v), 1)
                 cache[i] = k, v
@@ -247,12 +259,24 @@ class ASR:
                 norm(x, w[p + "post_attention_layernorm.weight"]), w[p + "gu"]
             ).chunk(2, -1)
             x = x + F.linear(F.silu(gate) * up, w[p + "mlp.down_proj.weight"])
-        return F.linear(
-            norm(x[-rows:], w["model.norm.weight"]), w["model.embed_tokens.weight"]
-        ).argmax(-1)
+        head = "model.embed_tokens.weight" if draft is None else "model.lm_head.weight"
+        logits = F.linear(norm(x[-rows:], w["model.norm.weight"]), w[head])
+        if static and n > 1 and draft is None:
+            scores, ids = logits.topk(2)
+            return ids[:, 0], (scores[:, 0] - scores[:, 1]) <= 0.0625
+        return logits.argmax(-1)
 
     @t.inference_mode()
-    def transcribe(self, raw, prompt="", limit=256, cancel=lambda: False, guess="", language=""):
+    def transcribe(
+        self,
+        raw,
+        prompt="",
+        limit=256,
+        cancel=lambda: False,
+        guess="",
+        language="",
+        guessed_language="",
+    ):
         start = now()
         if not raw or len(raw) % 2 or len(raw) > 32000 * 65:
             raise ValueError("invalid 16 kHz PCM length")
@@ -267,7 +291,14 @@ class ASR:
         # Preserve audio, prompt framing and the decode budget even for a very large dictionary.
         room = 4096 - len(pre) - len(user) - n - len(end) - limit
         pre += self.tok.encode(prompt).ids[:room] + user
-        guesses = self.tok.encode(guess).ids[: min(limit - 1, 384)] if forced else []
+        if not forced:
+            # A previous language is a proposal only. Verify the label and separator as well.
+            guess = (
+                "language " + LANGUAGES[guessed_language] + "<asr_text>" + guess
+                if guess and guessed_language in LANGUAGES
+                else ""
+            )
+        guesses = self.tok.encode(guess).ids[: min(limit - 1, 384)]
         ids = t.tensor(pre + [151676] * n + end + guesses, device=self.device)
         emb = self.w["model.embed_tokens.weight"]
         x = F.embedding(ids, emb)
@@ -281,9 +312,10 @@ class ASR:
         tokens = []
         if cancel():
             raise InterruptedError
-        predicted = self.step(x, cache, 0, len(guesses) + 1).tolist()
+        aux = [] if self.draft is not None else None
+        predicted = self.step(x, cache, 0, len(guesses) + 1, aux=aux).tolist()
         for expect, got in zip(guesses, predicted):
-            if got != expect or got >= 151643:
+            if got != expect or (got >= 151643 and (forced or got != 151704)):
                 break
             tokens.append(got)
         accepted = len(tokens)
@@ -299,6 +331,8 @@ class ASR:
             for i, (k, v) in enumerate(cache):
                 self.kv[i, 0, :, :offset].copy_(k)
                 self.kv[i, 1, :, :offset].copy_(v)
+        pending = []
+        rounds = proposed = hits = 0
         while len(tokens) < limit:
             if cancel():
                 raise InterruptedError
@@ -311,9 +345,27 @@ class ASR:
                 break
             if len(tokens) == limit:
                 break
+            if pending:
+                token = pending.pop()
+                continue
             if graph and offset < self.kv.size(3):
                 self.index.fill_(offset)
                 self.token.fill_(token)
+                if (
+                    self.draft is not None
+                    and offset + 8 <= self.kv.size(3)
+                    and limit - len(tokens) >= 8
+                ):
+                    if not rounds:
+                        self.draft.prefill(aux, offset)
+                    block = self.draft.verify(self, tokens, accepted, offset, cancel)
+                    rounds += 1
+                    proposed += 7
+                    hits += len(block) - 1
+                    offset += len(block)
+                    pending = block[::-1]
+                    token = pending.pop()
+                    continue
                 self.graph.replay()
                 token = self.next.item()
             else:
@@ -336,6 +388,9 @@ class ASR:
             language=language,
             tokens=len(tokens),
             accepted=accepted,
+            rounds=rounds,
+            proposed=proposed,
+            hits=hits,
             stop=token in (151643, 151645),
             audio=round(a - start, 4),
             prefill=round(first - a, 4),

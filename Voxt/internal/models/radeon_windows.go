@@ -2,12 +2,11 @@
 
 package models
 
-// This build uses the 1.7B snapshot with the standard decoder. Leave the
-// shared cache and other applications' ownership of downloaded drafts intact.
+// Keep the 1.7B speed-up model and its normal installed-only default.
+// The smaller alternative is not supported by the Radeon worker.
 func init() {
 	for i := range catalog {
 		if catalog[i].ID == ASRAccurate {
-			catalog[i].Draft = ""
 			catalog[i].Alternatives = nil
 		}
 	}

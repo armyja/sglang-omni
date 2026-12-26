@@ -202,11 +202,13 @@ pool = ThreadPoolExecutor(1)
 sessions = {}
 
 
-async def infer(raw, prompt, limit, cancel, guess, language):
+async def infer(raw, prompt, limit, cancel, guess, language, guessed_language=""):
     def job():
         if cancel.is_set():
             raise InterruptedError
-        return engine.transcribe(raw, prompt, limit, cancel.is_set, guess, language)
+        return engine.transcribe(
+            raw, prompt, limit, cancel.is_set, guess, language, guessed_language
+        )
 
     try:
         result = await aio.get_running_loop().run_in_executor(pool, job)
@@ -273,8 +275,8 @@ class Session:
 
     async def preview(self):
         pos = idx = segment = 0
-        next_at = 28800
-        guess = ""
+        next_at = 16000
+        guess = guessed_language = sent = ""
         fixed = []
         while True:
             await self.wake.wait()
@@ -285,6 +287,7 @@ class Session:
             cut = min(end, pos + 960000)
             complete = cut == pos + 960000 or self.done
             raw = bytes(self.raw[pos:cut])
+            previous = guess
             if len(raw) >= 800 and np.max(np.abs(np.frombuffer(raw, "<i2").astype("i"))) > 128:
                 try:
                     r = await infer(
@@ -294,14 +297,24 @@ class Session:
                         self.pause,
                         guess,
                         self.language,
+                        guessed_language,
                     )
                 except InterruptedError:
                     continue
-                guess = r["text"]
+                guess, guessed_language = r["text"], r["language"]
             if self.pause.is_set():
                 continue
-            idx += 1
-            if guess:
+            # Give a single unstable character one more chance at the start.
+            # Never withhold the end of a segment, even if its text is unchanged.
+            unstable = (
+                len(raw) < 28800
+                and not sent
+                and guess != previous
+                and sum(ch.isalnum() for ch in guess) < 2
+            )
+            if guess and (complete or (not unstable and guess != sent)):
+                idx += 1
+                sent = guess
                 await self.ws.send_json(
                     dict(
                         type="transcription.segment",
@@ -311,11 +324,13 @@ class Session:
                         is_final=complete,
                     )
                 )
-            early = cut - pos < 44800
-            next_at = cut + (8000 if early else (32000 if guess.strip("嗯呃啊。 ，") else 9600))
+            # Schedule against consumed samples. If inference falls behind,
+            # the next wake reads the latest audio, never a queue of stale cuts.
+            early = cut - pos < 44800 or not guess.strip("嗯呃啊。 ，")
+            next_at = cut + (6400 if early else 16000)
             if complete:
                 fixed.append(guess)
-                guess = ""
+                guess = guessed_language = sent = ""
                 segment += 1
                 # Drop consumed audio so long sessions do not retain the recording.
                 del self.raw[:cut]
@@ -325,7 +340,7 @@ class Session:
                         dict(type="transcription.completed", text="".join(fixed))
                     )
                     return
-                next_at = 28800
+                next_at = 16000
                 self.wake.set()
 
 
@@ -365,6 +380,7 @@ async def main():
     for flag in [
         "model-kind",
         "model-directory",
+        "draft-model-path",
         "host",
         "port",
         "startup-timeout-s",
@@ -388,13 +404,15 @@ async def main():
             gpu_lock = reserve_gpu(config["gpu_lock"])
         from engine import ASR
 
-        engine = ASR(directory)
+        draft = Path(args.draft_model_path).resolve(strict=True) if args.draft_model_path else None
+        engine = ASR(directory, draft)
         app.add_routes(
             [web.post("/v1/audio/transcriptions", final), web.get("/v1/realtime", realtime)]
         )
     else:
         if (
-            args.model_kind != "silero_vad"
+            args.draft_model_path
+            or args.model_kind != "silero_vad"
             or directory.name != "2ebf4a5e10726a2e78ddd4d70eedfb6f1c33eb06"
         ):
             p.error("expected the pinned Silero v6 snapshot")

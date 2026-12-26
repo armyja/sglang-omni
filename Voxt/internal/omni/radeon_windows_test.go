@@ -40,7 +40,7 @@ func TestRadeonRuntime(t *testing.T) {
 		t.Fatalf("interpreter command: %v, %v", cmd, err)
 	}
 	m, ok := models.Lookup(ASRAccurate)
-	if !ok || m.Draft != "" || len(m.Alternatives) != 0 || len(m.Needs) != 1 || m.Needs[0] != VADSilero {
+	if !ok || m.Draft != models.ASRAccurateDraft || m.DraftOptIn || len(m.Alternatives) != 0 || len(m.Needs) != 1 || m.Needs[0] != VADSilero {
 		t.Fatalf("unexpected Radeon model dependencies: %+v", m)
 	}
 }

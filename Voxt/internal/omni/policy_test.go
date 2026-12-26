@@ -243,7 +243,11 @@ func TestAssembler(t *testing.T) {
 func TestLocate(t *testing.T) {
 	dir := t.TempDir()
 	app := filepath.Join(dir, "VoxtNew.app", "Contents")
-	bin := filepath.Join(app, "Resources", "omni", ServerBinary)
+	server := ServerBinary
+	if radeonBuild {
+		server = filepath.Join("bin", "service.py")
+	}
+	bin := filepath.Join(app, "Resources", "omni", server)
 	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +259,7 @@ func TestLocate(t *testing.T) {
 	if got, err := Locate(exe); err != nil || got != bin {
 		t.Errorf("bundle: %q %v", got, err)
 	}
-	side := filepath.Join(dir, "side", "omni", ServerBinary)
+	side := filepath.Join(dir, "side", "omni", server)
 	if err := os.MkdirAll(filepath.Dir(side), 0o755); err != nil {
 		t.Fatal(err)
 	}
