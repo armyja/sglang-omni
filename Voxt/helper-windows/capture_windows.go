@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"time"
 
@@ -41,11 +40,12 @@ type captureSession struct {
 }
 
 func (server *helperServer) serveCaptureDevices(message proto.Message) {
-	if err := windows.CoInitializeEx(0, windows.COINIT_MULTITHREADED); err != nil {
+	release, err := enterCOM(windows.COINIT_MULTITHREADED)
+	if err != nil {
 		server.fail(message.ID, proto.CodeInternal, "Could not initialize WASAPI: %v", err)
 		return
 	}
-	defer windows.CoUninitialize()
+	defer release()
 	devices, err := captureDevices()
 	if err != nil {
 		server.fail(message.ID, proto.CodeInternal, "Could not enumerate audio inputs: %v", err)
@@ -140,18 +140,7 @@ func (session *captureSession) run() {
 		fmt.Fprintln(os.Stderr, "capture input is a test file")
 		reason, runErr = session.runFile(path)
 	} else {
-		runtime.LockOSThread()
-		if err := windows.CoInitializeEx(0, windows.COINIT_MULTITHREADED); err != nil {
-			runErr = proto.Errorf(proto.CodeInternal, "Could not initialize WASAPI: %v", err)
-		} else {
-			if session.job.method == proto.MethodCaptureSystem {
-				reason, runErr = session.runSystem()
-			} else {
-				reason, runErr = session.runMicrophone()
-			}
-			windows.CoUninitialize()
-		}
-		runtime.UnlockOSThread()
+		reason, runErr = session.runDevice()
 	}
 	switch {
 	case session.job.cancelled():
@@ -164,6 +153,18 @@ func (session *captureSession) run() {
 		session.server.result(session.jobID(), result)
 	}
 	session.server.finishJob(session.jobID(), session.job)
+}
+
+func (session *captureSession) runDevice() (string, *proto.Error) {
+	release, err := enterCOM(windows.COINIT_MULTITHREADED)
+	if err != nil {
+		return "", proto.Errorf(proto.CodeInternal, "Could not initialize WASAPI: %v", err)
+	}
+	defer release()
+	if session.job.method == proto.MethodCaptureSystem {
+		return session.runSystem()
+	}
+	return session.runMicrophone()
 }
 
 func (session *captureSession) jobID() string {

@@ -4,7 +4,6 @@ package main
 
 import (
 	"fmt"
-	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -123,14 +122,13 @@ func startAutomationThread() (*automationThread, error) {
 }
 
 func (thread *automationThread) run() {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
 	defer close(thread.done)
-	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil {
+	release, err := enterCOM(windows.COINIT_APARTMENTTHREADED)
+	if err != nil {
 		thread.startup <- err
 		return
 	}
-	defer windows.CoUninitialize()
+	defer release()
 	result, _, _ := procOleInitialize.Call(0)
 	if int32(result) < 0 {
 		thread.startup <- hresultError("OleInitialize", result)

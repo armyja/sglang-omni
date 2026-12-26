@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"image"
 	"image/png"
-	"runtime"
 	"strings"
 	"unsafe"
 
@@ -174,12 +173,11 @@ func rgbaFromBGRA(width, height int, pixels []byte) (*image.RGBA, error) {
 }
 
 func runShellCOM(action func()) error {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil {
+	release, err := enterCOM(windows.COINIT_APARTMENTTHREADED)
+	if err != nil {
 		return err
 	}
-	defer windows.CoUninitialize()
+	defer release()
 	action()
 	return nil
 }

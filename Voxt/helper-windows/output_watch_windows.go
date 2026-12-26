@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"runtime"
 	"sync"
 	"time"
 
@@ -56,14 +55,13 @@ func (output *windowsOutput) watch(params proto.OutputWatchParams) proto.OutputS
 }
 
 func (output *windowsOutput) watchLoop() {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
 	defer close(output.done)
-	if err := windows.CoInitializeEx(0, windows.COINIT_MULTITHREADED); err != nil {
+	release, err := enterCOM(windows.COINIT_MULTITHREADED)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "output watch COM initialization:", err)
 		return
 	}
-	defer windows.CoUninitialize()
+	defer release()
 	ticker := time.NewTicker(outputPollInterval)
 	defer ticker.Stop()
 	for {
@@ -167,12 +165,11 @@ func (server *helperServer) serveOutputCall(id string, action func() (any, *prot
 }
 
 func runOutputCOM(action func()) error {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if err := windows.CoInitializeEx(0, windows.COINIT_MULTITHREADED); err != nil {
+	release, err := enterCOM(windows.COINIT_MULTITHREADED)
+	if err != nil {
 		return err
 	}
-	defer windows.CoUninitialize()
+	defer release()
 	action()
 	return nil
 }
