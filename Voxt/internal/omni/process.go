@@ -63,7 +63,7 @@ func spawn(cfg Config, spec Spec, dir, draft string, cacheLimit bool) (*process,
 	args := []string{"--supervised", "--host", "127.0.0.1", "--port", "0",
 		"--model-directory", shortPath(dir), "--startup-timeout-s", ftoa(cfg.StartTimeout.Seconds())}
 	bin := cfg.Binary
-	if spec.Binary != "" {
+	if spec.Binary != "" && !isRadeonServer(bin) {
 		// A runtime without Silero's copy (built before it, or sglang's
 		// own build) runs it on qwen3_asr_server; the other kinds need
 		// their own server.
@@ -83,7 +83,19 @@ func spawn(cfg Config, spec Spec, dir, draft string, cacheLimit bool) (*process,
 		}
 	}
 	cmd := exec.Command(shortPath(bin), args...)
-	cmd.Env = append(serverEnv(os.Environ(), cfg.Binary), kindEnv(spec.Kind)...)
+	if isRadeonServer(bin) {
+		if !Runs(spec.ID) || draft != "" {
+			return nil, nil, fmt.Errorf("unsupported Radeon model or draft for %s", spec.ID)
+		}
+		var err error
+		cmd, err = radeonCommand(bin, args)
+		if err != nil {
+			return nil, nil, err
+		}
+		cmd.Env = os.Environ()
+	} else {
+		cmd.Env = append(serverEnv(os.Environ(), cfg.Binary), kindEnv(spec.Kind)...)
+	}
 	cmd.Env = append(cmd.Env, cfg.Env...)
 	noWindow(cmd)
 	stdin, err := cmd.StdinPipe()

@@ -20,6 +20,7 @@ package actnow
 import (
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -114,7 +115,7 @@ func Open(cfg Config, prefs settings.Settings) *Family {
 		}
 	}
 	f.ReadShared()
-	f.store = &fammodels.Store{Family: f.dir, Hub: f.hubFor(prefs), BundleID: f.bundleID, AppID: AppID, Apps: f.states}
+	f.store = &fammodels.Store{Family: f.dir, Hub: modelRoot(f.hubFor(prefs)), BundleID: f.bundleID, AppID: AppID, Apps: f.states}
 	if hit, err := f.store.ApplyTombstones(); err != nil {
 		f.logf("family: tombstones: %v", err)
 	} else if len(hit) > 0 {
@@ -156,6 +157,18 @@ func (f *Family) hubFor(prefs settings.Settings) string {
 		return filepath.Clean(root)
 	}
 	return models.HubIn(f.dir)
+}
+
+// A Windows directory junction can be opened normally while EvalSymlinks on
+// a nested snapshot fails in the blob checker. Resolve the hub once, before
+// checking, downloading or claiming any snapshot. Leave shared settings alone.
+func modelRoot(path string) string {
+	if runtime.GOOS == "windows" {
+		if target, err := os.Readlink(path); err == nil && filepath.IsAbs(target) {
+			return filepath.Clean(target)
+		}
+	}
+	return path
 }
 
 // Dir is the family directory.

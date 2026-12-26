@@ -156,6 +156,9 @@ func TestRunsOnWindows(t *testing.T) {
 		models.ASRWhisperLarge: false, models.ASRWhisperSmall: false,
 		"llm.fast": true, // not omni's to say
 	} {
+		if radeonBuild {
+			want = id == ASRAccurate || id == VADSilero || id == "llm.fast"
+		}
 		if got := Runs(id); got != want {
 			t.Errorf("Runs(%s) = %v", id, got)
 		}

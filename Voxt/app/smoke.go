@@ -20,6 +20,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -153,6 +154,20 @@ func runSmoke(dir string) int {
 		// KeepSilence: the model itself is to answer, though the audio has no speech.
 		if _, err := ft.Transcribe(ctx, asr.FileRequest{Audio: make([]byte, 2*asr.SampleRate), Format: "pcm", KeepSilence: true}); err != nil {
 			done <- result{err: fmt.Errorf("speech model %s: %w", asrs[0].ID, err)}
+			return
+		}
+		// An optional public fixture exercises the app's VAD and automatic
+		// language path as well. Never print the transcript or open a mic.
+		if wav, err := os.ReadFile(filepath.Join(dir, "sample.wav")); err == nil {
+			t1 := time.Now()
+			r, err := ft.Transcribe(ctx, asr.FileRequest{Audio: wav, Format: "wav"})
+			if err != nil || r.Text == "" {
+				done <- result{err: fmt.Errorf("sample did not produce text (%v)", err)}
+				return
+			}
+			say("sample lang=%s sha256=%x in %v", r.Lang, sha256.Sum256([]byte(r.Text)), time.Since(t1).Round(time.Millisecond))
+		} else if !os.IsNotExist(err) {
+			done <- result{err: err}
 			return
 		}
 		done <- result{what: fmt.Sprintf("speech model %s answered in %v", asrs[0].ID, time.Since(t0).Round(time.Millisecond))}

@@ -110,6 +110,9 @@ func Locate(exe string) (string, error) {
 // .exe Windows gives it, without it for the bundles and unpacked trees
 // that keep the plain name.
 func runtimeBinary(dir string) (string, error) {
+	if radeonBuild {
+		return filepath.Join(dir, "bin", "service.py"), nil
+	}
 	plain := filepath.Join(dir, ServerBinary)
 	fi, err := os.Stat(plain)
 	if runtime.GOOS != "windows" || (err == nil && fi.Mode().IsRegular()) {
@@ -165,6 +168,9 @@ func NewRuntime(cfg Config) *Runtime {
 // cacheLimit reports whether spec's server gets --cache-limit-mb: the
 // binary is asked once, as the app may run an older runtime without it.
 func (rt *Runtime) cacheLimit(spec Spec) bool {
+	if isRadeonServer(rt.cfg.Binary) {
+		return false // MLX's cache limit does not apply to the HIP allocator.
+	}
 	if spec.ASR == nil || spec.ASR.CacheMB <= 0 {
 		return false
 	}

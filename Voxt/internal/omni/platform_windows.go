@@ -108,6 +108,9 @@ func Runs(id string) bool {
 	if !ok {
 		return true
 	}
+	if radeonBuild {
+		return id == ASRAccurate || id == VADSilero
+	}
 	switch s.Kind {
 	case kindQwen3ASR, kindSileroVAD, kindParakeet, kindSenseVoice, kindCohere, kindNemotron, kindMoss:
 		return true

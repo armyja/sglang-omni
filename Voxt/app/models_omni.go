@@ -320,7 +320,7 @@ func (a *app) omniMeetingASR() (omni.HoldTarget, bool) {
 	dir := ""
 	if asrID != "" {
 		m, ok := models.Lookup(asrID)
-		if !ok || m.Runtime != models.Omni {
+		if !ok || m.Runtime != models.Omni || !omniRuns(asrID) {
 			return omni.HoldTarget{}, false
 		}
 		dir = a.models.Dir(asrID)
